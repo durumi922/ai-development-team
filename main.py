@@ -1,10 +1,14 @@
 
 # =====================================
-# AI Development Team - Version 0.3 개발 에이전트에 실제 LLM API를 연결하여 코드 작성을 함.
+# AI Development Team - Version 0.4 QA 에이전트에 실제 LLM API를 연결하여 코드 리뷰와 실행 테스트를 함.
 # =====================================
 
 from openai import OpenAI
 from dotenv import load_dotenv
+
+import subprocess
+import tempfile
+import os
 
 load_dotenv()
 
@@ -73,23 +77,92 @@ def developer_agent(plan):
 
 # 3. QA Agent
 def qa_agent(code):
-    print("\n[QA] 코드를 검증합니다.")
+    print("\n[QA] AI가 코드를 검토합니다.")
 
+    # 1. AI 코드 리뷰
+    response = client.responses.create(
+        model="gpt-6-luna",
+        instructions="""
+        너는 범용 소프트웨어 QA Agent다.
+
+        코드의 언어와 실행 환경을 파악하고 다음을 검토해라.
+        1. 문법 및 구조적 오류
+        2. 논리적 오류와 예외 발생 가능성
+        3. 요구사항 충족 여부
+        4. 실행 및 테스트 방법
+
+        문제가 없다면 마지막 줄에 PASS,
+        수정이 필요하다면 마지막 줄에 FAIL을 출력해라.
+        """,
+        input=f"다음 코드를 검토해라.\n\n{code}"
+    )
+
+    review = response.output_text
+    print("\n[QA - AI 코드 리뷰]")
+    print(review)
+
+    if not review.strip().splitlines()[-1].strip() in ("PASS", "FAIL"):
+        return {"passed": False, "message": "AI 판정 형식 오류"}
+
+    if review.strip().splitlines()[-1].strip() == "FAIL":
+        return {"passed": False, "message": "AI 코드 리뷰 실패", "review": review}
+
+    # 2. Python 실행 검증
     try:
-        compile(code, "<generated_code>", "exec")
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            suffix=".py",
+            encoding="utf-8",
+            delete=False
+        ) as file:
+            file.write(code)
+            file_path = file.name
 
-        result = {
+        result = subprocess.run(
+            ["python", "-m", "py_compile", file_path],
+            capture_output=True,
+            text=True,
+            timeout=10
+        )
+
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr)
+
+        print("\n[Python 문법 검사] 통과!")
+
+        # 웹 서버 형태인지 확인
+        if "HTTPServer" in code:
+            print("[실행 테스트] 웹 서버 코드는 별도의 브라우저 테스트가 필요합니다.")
+        else:
+            execution = subprocess.run(
+                ["python", file_path],
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+
+            if execution.returncode != 0:
+                raise RuntimeError(execution.stderr)
+
+            print("[실행 테스트] 통과!")
+
+        return {
             "passed": True,
-            "message": "Python 문법 검사를 통과했습니다."
+            "message": "AI 코드 리뷰 및 실행 검증 통과",
+            "review": review
         }
 
-    except SyntaxError as error:
-        result = {
+    except Exception as error:
+        return {
             "passed": False,
-            "message": str(error)
+            "message": f"실행 검증 실패: {error}",
+            "review": review
         }
 
-    return result
+    finally:
+        if "file_path" in locals() and os.path.exists(file_path):
+            os.remove(file_path)
+
 
 
 # 4. Manager Agent
