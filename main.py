@@ -1,6 +1,6 @@
 
 # =====================================
-# AI Development Team - Version 0.5 파이썬 개발팀으로 수정. 피드백 루프를 만들음.
+# AI Development Team - Version 0.6 매니저에 State 기능 추가 및 State 출력
 # =====================================
 
 from openai import OpenAI
@@ -175,50 +175,95 @@ def qa_agent(code):
 def manager_agent(user_request):
     print("===== AI 개발팀 작업 시작 =====")
 
-    # 1. Planner 실행
-    plan = planner_agent(user_request)
+    # 1. 공유 상태(State) 생성
+    state = {
+        "user_request": user_request,
+        "plan": None,
+        "code": None,
+        "feedback": None,
+        "qa_result": None,
+        "attempt": 0,
+        "status": "진행 중",
+        "history": []
+    }
 
-    feedback = None
-    code = ""
+    # 2. Planner 실행 및 결과 저장
+    state["plan"] = planner_agent(state["user_request"])
 
-    # 최대 3회 개발 및 검증
+    # 3. 최대 3회 개발 및 검증
     for attempt in range(1, 4):
+
+        state["attempt"] = attempt
 
         print(f"\n===== 개발 시도 {attempt}/3 =====")
 
-        # 2. Developer 실행
-        code = developer_agent(plan, feedback)
+        # Developer 실행
+        state["code"] = developer_agent(
+            state["plan"],
+            state["feedback"]
+        )
 
-        # 3. QA 실행
-        qa_result = qa_agent(code)
+        # QA 실행
+        state["qa_result"] = qa_agent(state["code"])
 
         print("\n[QA 최종 결과]")
-        print(qa_result["message"])
+        print(state["qa_result"]["message"])
 
-        # 4. QA 통과 여부 확인
-        if qa_result["passed"]:
+        # 작업 기록 저장
+        state["history"].append({
+            "attempt": attempt,
+            "code": state["code"],
+            "qa_result": state["qa_result"]
+        })
+
+        # QA 통과
+        if state["qa_result"]["passed"]:
+            state["status"] = "완료"
             print("\n[Manager] 개발 완료!")
             break
 
-        # 5. 실패 시 피드백 전달
-        print("\n[Manager] QA 실패! Developer에게 수정 요청합니다.")
+        # QA 실패
+        print("\n[Manager] QA 실패! 수정 요청합니다.")
 
-        feedback = qa_result["message"]
+        state["feedback"] = state["qa_result"]["message"]
 
-        if qa_result.get("review"):
-            feedback += "\n\nAI 코드 리뷰:\n" + qa_result["review"]
+        if state["qa_result"].get("review"):
+            state["feedback"] += (
+                "\n\nAI 코드 리뷰:\n"
+                + state["qa_result"]["review"]
+            )
 
     else:
-        print("\n[Manager] 최대 시도 횟수 초과. 개발 실패!")
+        state["status"] = "실패"
+        print("\n[Manager] 최대 시도 횟수 초과!")
 
+    # 4. 최종 상태 출력
     print("\n===== 최종 결과 =====")
-    print("QA 통과 여부:", qa_result["passed"])
-    print("최종 코드:")
-    print(code)
+    print("진행 상태:", state["status"])
+    print("시도 횟수:", state["attempt"])
+    print("QA 통과 여부:", state["qa_result"]["passed"])
+    print("\n최종 코드:")
+    print(state["code"])
+
+    return state
+
+
 
 
 # 프로그램 실행
 if __name__ == "__main__":
     request = "두 숫자를 입력받아 더하는 계산기 만들기"
 
-    manager_agent(request)
+    # Manager 실행 후 최종 State 받기
+    result = manager_agent(request)
+
+    # State 출력
+    print("\n===== 최종 State =====")
+    print(result)
+
+    # 작업 이력 출력
+    print("\n===== 작업 이력 =====")
+
+    for item in result["history"]:
+        print(f"\n개발 시도: {item['attempt']}")
+        print("QA 결과:", item["qa_result"]["message"])
