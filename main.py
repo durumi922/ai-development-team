@@ -1,6 +1,6 @@
 
 # =====================================
-# AI Development Team - Version 0.2 계획 에이전트에 실제 LLM API를 연결하여 개발 계획 수립함.
+# AI Development Team - Version 0.3 개발 에이전트에 실제 LLM API를 연결하여 코드 작성을 함.
 # =====================================
 
 from openai import OpenAI
@@ -43,15 +43,30 @@ def planner_agent(user_request):
 
 # 2. Developer Agent
 def developer_agent(plan):
-    print("\n[Developer] 코드를 작성합니다.")
+    print("\n[Developer] AI가 코드를 작성합니다.")
 
-    print("전달받은 개발 계획:")
-    print(plan)
+    response = client.responses.create(
+        model="gpt-6-luna",
+        instructions="""
+        너는 Python 전문 개발자 Developer Agent다.
 
-    code = """
-def add_numbers(a, b):
-    return a + b
-"""
+        Planner가 작성한 개발 계획을 바탕으로
+        실행 가능한 Python 코드를 작성해라.
+
+        다음 규칙을 지켜라.
+
+        1. 요구사항에 맞는 코드를 작성한다.
+        2. 초보자도 이해할 수 있도록 작성한다.
+        3. 코드 외의 설명은 출력하지 않는다.
+        4. Markdown 코드 블록(```)을 사용하지 않는다.
+        """,
+        input=f"다음 개발 계획에 맞춰 코드를 작성해라.\n\n{plan}"
+    )
+
+    code = response.output_text
+
+    print("\n[Developer가 작성한 코드]")
+    print(code)
 
     return code
 
