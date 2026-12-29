@@ -1,21 +1,42 @@
 
 # =====================================
-# AI Development Team - Version 0.1
+# AI Development Team - Version 0.2 계획 에이전트에 실제 LLM API를 연결하여 개발 계획 수립함.
 # =====================================
+
+from openai import OpenAI
+from dotenv import load_dotenv
+
+load_dotenv()
+
+client = OpenAI()
+
 
 # 1. Planner Agent
 def planner_agent(user_request):
-    print("\n[Planner] 개발 계획을 수립합니다.")
+    print("\n[Planner] AI가 개발 계획을 수립합니다.")
 
-    plan = {
-        "goal": user_request,
-        "language": "Python",
-        "features": [
-            "두 숫자 입력받기",
-            "두 숫자 더하기",
-            "결과 출력하기"
-        ]
-    }
+    response = client.responses.create(
+        model="gpt-6-luna",
+        instructions="""
+        너는 소프트웨어 개발팀의 Planner Agent다.
+
+        사용자의 요구사항을 분석하고
+        다음 내용을 포함한 개발 계획을 작성해라.
+
+        1. 개발 목표
+        2. 필요한 기능
+        3. 개발 순서
+        4. 사용할 기술
+
+        초보자도 이해할 수 있게 작성해라.
+        """,
+        input=user_request
+    )
+
+    plan = response.output_text
+
+    print("\n[Planner의 계획]")
+    print(plan)
 
     return plan
 
@@ -24,7 +45,8 @@ def planner_agent(user_request):
 def developer_agent(plan):
     print("\n[Developer] 코드를 작성합니다.")
 
-    print("전달받은 목표:", plan["goal"])
+    print("전달받은 개발 계획:")
+    print(plan)
 
     code = """
 def add_numbers(a, b):
@@ -66,7 +88,6 @@ def manager_agent(user_request):
     qa_result = qa_agent(code)
 
     print("\n===== 최종 결과 =====")
-    print("개발 목표:", plan["goal"])
     print("QA 결과:", qa_result["message"])
     print("\n작성된 코드:")
     print(code)
