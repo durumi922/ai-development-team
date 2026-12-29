@@ -1,14 +1,13 @@
 
 # =====================================
-# AI Development Team - Version 0.4 QA 에이전트에 실제 LLM API를 연결하여 코드 리뷰와 실행 테스트를 함.
+# AI Development Team - Version 0.5 파이썬 개발팀으로 수정. 피드백 루프를 만들음.
 # =====================================
 
 from openai import OpenAI
 from dotenv import load_dotenv
 
 import subprocess
-import tempfile
-import os
+import sys
 
 load_dotenv()
 
@@ -22,7 +21,7 @@ def planner_agent(user_request):
     response = client.responses.create(
         model="gpt-6-luna",
         instructions="""
-        너는 소프트웨어 개발팀의 Planner Agent다.
+        너는 python 개발팀의 Planner Agent다.
 
         사용자의 요구사항을 분석하고
         다음 내용을 포함한 개발 계획을 작성해라.
@@ -46,16 +45,28 @@ def planner_agent(user_request):
 
 
 # 2. Developer Agent
-def developer_agent(plan):
+def developer_agent(plan, feedback=None):
     print("\n[Developer] AI가 코드를 작성합니다.")
+
+    if feedback:
+        task = f"""
+        이전 코드가 QA 검증에서 실패했다.
+
+        QA 검토 결과:
+        {feedback}
+
+        위 문제를 해결하도록 코드를 수정해라.
+        """
+    else:
+        task = "개발 계획에 맞춰 새로운 Python 코드를 작성해라."
 
     response = client.responses.create(
         model="gpt-6-luna",
         instructions="""
-        너는 Python 전문 개발자 Developer Agent다.
+        너는 Python 전문 Developer Agent다.
 
-        Planner가 작성한 개발 계획을 바탕으로
-        실행 가능한 Python 코드를 작성해라.
+        개발 계획과 QA 피드백을 바탕으로
+        실행 가능한 코드를 작성해라.
 
         다음 규칙을 지켜라.
 
@@ -64,7 +75,13 @@ def developer_agent(plan):
         3. 코드 외의 설명은 출력하지 않는다.
         4. Markdown 코드 블록(```)을 사용하지 않는다.
         """,
-        input=f"다음 개발 계획에 맞춰 코드를 작성해라.\n\n{plan}"
+        input=f"""
+        개발 계획:
+        {plan}
+
+        작업:
+        {task}
+        """
     )
 
     code = response.output_text
@@ -75,6 +92,8 @@ def developer_agent(plan):
     return code
 
 
+
+
 # 3. QA Agent
 def qa_agent(code):
     print("\n[QA] AI가 코드를 검토합니다.")
@@ -83,85 +102,72 @@ def qa_agent(code):
     response = client.responses.create(
         model="gpt-6-luna",
         instructions="""
-        너는 범용 소프트웨어 QA Agent다.
+        너는 Python 전문 QA Agent다.
 
-        코드의 언어와 실행 환경을 파악하고 다음을 검토해라.
-        1. 문법 및 구조적 오류
-        2. 논리적 오류와 예외 발생 가능성
+        다음 항목을 검토해라.
+        1. 문법 및 논리적 오류
+        2. 예외 발생 가능성
         3. 요구사항 충족 여부
-        4. 실행 및 테스트 방법
 
-        문제가 없다면 마지막 줄에 PASS,
-        수정이 필요하다면 마지막 줄에 FAIL을 출력해라.
+        문제가 있다면 구체적인 수정 방법을 제시해라.
+        마지막 줄에는 반드시 PASS 또는 FAIL을 출력해라.
         """,
-        input=f"다음 코드를 검토해라.\n\n{code}"
+        input=f"다음 Python 코드를 검토해라.\n\n{code}"
     )
 
     review = response.output_text
     print("\n[QA - AI 코드 리뷰]")
     print(review)
 
-    if not review.strip().splitlines()[-1].strip() in ("PASS", "FAIL"):
-        return {"passed": False, "message": "AI 판정 형식 오류"}
-
-    if review.strip().splitlines()[-1].strip() == "FAIL":
-        return {"passed": False, "message": "AI 코드 리뷰 실패", "review": review}
-
-    # 2. Python 실행 검증
+    # 2. Python 문법 검사
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            suffix=".py",
-            encoding="utf-8",
-            delete=False
-        ) as file:
-            file.write(code)
-            file_path = file.name
+        compile(code, "<generated_code>", "exec")
+        print("\n[문법 검사] 통과!")
 
+    except SyntaxError as error:
+        return {
+            "passed": False,
+            "message": f"문법 오류: {error}",
+            "review": review
+        }
+
+    # 3. 실제 실행 테스트
+    try:
         result = subprocess.run(
-            ["python", "-m", "py_compile", file_path],
+            [sys.executable, "-c", code],
+            input="3\n5\n",
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=5
         )
 
         if result.returncode != 0:
             raise RuntimeError(result.stderr)
 
-        print("\n[Python 문법 검사] 통과!")
-
-        # 웹 서버 형태인지 확인
-        if "HTTPServer" in code:
-            print("[실행 테스트] 웹 서버 코드는 별도의 브라우저 테스트가 필요합니다.")
-        else:
-            execution = subprocess.run(
-                ["python", file_path],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-
-            if execution.returncode != 0:
-                raise RuntimeError(execution.stderr)
-
-            print("[실행 테스트] 통과!")
-
-        return {
-            "passed": True,
-            "message": "AI 코드 리뷰 및 실행 검증 통과",
-            "review": review
-        }
+        print("[실행 테스트] 통과!")
+        print("실행 결과:", result.stdout)
 
     except Exception as error:
         return {
             "passed": False,
-            "message": f"실행 검증 실패: {error}",
+            "message": f"실행 오류: {error}",
             "review": review
         }
 
-    finally:
-        if "file_path" in locals() and os.path.exists(file_path):
-            os.remove(file_path)
+    # 4. AI 리뷰 결과 확인
+    if review.strip().splitlines()[-1].strip() != "PASS":
+        return {
+            "passed": False,
+            "message": "AI 코드 리뷰에서 문제가 발견되었습니다.",
+            "review": review
+        }
+
+    return {
+        "passed": True,
+        "message": "AI 코드 리뷰 및 Python 실행 테스트 통과",
+        "review": review
+    }
+
 
 
 
@@ -169,15 +175,45 @@ def qa_agent(code):
 def manager_agent(user_request):
     print("===== AI 개발팀 작업 시작 =====")
 
+    # 1. Planner 실행
     plan = planner_agent(user_request)
 
-    code = developer_agent(plan)
+    feedback = None
+    code = ""
 
-    qa_result = qa_agent(code)
+    # 최대 3회 개발 및 검증
+    for attempt in range(1, 4):
+
+        print(f"\n===== 개발 시도 {attempt}/3 =====")
+
+        # 2. Developer 실행
+        code = developer_agent(plan, feedback)
+
+        # 3. QA 실행
+        qa_result = qa_agent(code)
+
+        print("\n[QA 최종 결과]")
+        print(qa_result["message"])
+
+        # 4. QA 통과 여부 확인
+        if qa_result["passed"]:
+            print("\n[Manager] 개발 완료!")
+            break
+
+        # 5. 실패 시 피드백 전달
+        print("\n[Manager] QA 실패! Developer에게 수정 요청합니다.")
+
+        feedback = qa_result["message"]
+
+        if qa_result.get("review"):
+            feedback += "\n\nAI 코드 리뷰:\n" + qa_result["review"]
+
+    else:
+        print("\n[Manager] 최대 시도 횟수 초과. 개발 실패!")
 
     print("\n===== 최종 결과 =====")
-    print("QA 결과:", qa_result["message"])
-    print("\n작성된 코드:")
+    print("QA 통과 여부:", qa_result["passed"])
+    print("최종 코드:")
     print(code)
 
 
